@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:13
+    env_file: .env
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    configs:
+      - source: database_init
+        target: /docker-entrypoint-initdb.d/init-app.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: "${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/kittygram_backend:latest"
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - static:/static
+      - media:/media
+    command: >-
+      sh -c 'python manage.py migrate --noinput &&
+      python manage.py collectstatic --noinput &&
+      exec gunicorn --bind 0.0.0.0:8000 kittygram_backend.wsgi:application'
+
+  frontend:
+    image: "${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/kittygram_frontend:latest"
+    volumes:
+      - static:/static
+
+  gateway:
+    image: "${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/kittygram_gateway:latest"
+    depends_on:
+      backend:
+        condition: service_started
+      frontend:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:9000:80"
+    volumes:
+      - static:/static:ro
+      - media:/media:ro
+
+volumes:
+  pg_data:
+  static:
+  media:
+
+configs:
+  database_init:
+    file: ./db/init-app.sql
